@@ -126,8 +126,9 @@ export type OpenAIResponsesCompactionSessionOptions = {
  * This session is intended to be passed to `run()` so the runner can automatically supply the
  * latest `responseId` and invoke compaction after each completed turn is persisted.
  * Automatic compaction skips history that is not fully covered by the latest successful model
- * input and response. It also waits for function call results and hosted MCP approval responses
- * before compacting those groups. Explicit manual compaction remains caller-controlled.
+ * input and response. It also waits for the outputs of function, local shell, apply_patch, and
+ * computer calls and for hosted MCP approval responses before compacting those groups. Explicit
+ * manual compaction remains caller-controlled.
  *
  * To debug compaction decisions, enable the `debug` logger for
  * `openai-agents:openai:compaction` (for example, `DEBUG=openai-agents:openai:compaction`).

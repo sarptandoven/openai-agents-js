@@ -19,6 +19,7 @@ import {
   getToolResultCorrelationForResult,
   getToolResultCorrelationKey,
 } from './toolResultCorrelation';
+import { isClientOwnedShellCall } from './streamReconciliation';
 import type {
   Session,
   OpenAIResponsesCompactionAwareSession,
@@ -80,15 +81,25 @@ export function getModelVisibleSessionItems(
   return visible;
 }
 
+// Local calls that can pause for approval, their results, and hosted MCP approval requests and responses.
+const APPROVAL_GROUP_ITEM_TYPES: ReadonlySet<string> = new Set([
+  'function_call',
+  'function_call_result',
+  'computer_call',
+  'computer_call_result',
+  'shell_call',
+  'shell_call_output',
+  'apply_patch_call',
+  'apply_patch_call_output',
+  'hosted_tool_call',
+]);
+
 /** Check the covered history before automatically compacting an approval group. */
 export function hasCompleteApprovalGroups(items: AgentInputItem[]): boolean {
   const pending = new Map<string, number>();
+  const hostedShellCalls = new Set<string>();
   for (const item of items) {
-    if (
-      item.type !== 'function_call' &&
-      item.type !== 'function_call_result' &&
-      item.type !== 'hosted_tool_call'
-    ) {
+    if (!APPROVAL_GROUP_ITEM_TYPES.has(item.type ?? '')) {
       continue;
     }
     const call = getToolResultCorrelationForCall(item);
@@ -96,6 +107,17 @@ export function hasCompleteApprovalGroups(items: AgentInputItem[]): boolean {
     if (!correlation) continue;
 
     const key = getToolResultCorrelationKey(correlation);
+    // Hosted shell calls cannot pause for approval, and the runner replays a pending one until
+    // it finishes, so they and their outputs must not hold compaction.
+    if (
+      call &&
+      item.type === 'shell_call' &&
+      !isClientOwnedShellCall(item.providerData ?? {})
+    ) {
+      hostedShellCalls.add(key);
+      continue;
+    }
+    if (!call && hostedShellCalls.has(key)) continue;
     const count = pending.get(key) ?? 0;
     if (call) {
       pending.set(key, count + 1);

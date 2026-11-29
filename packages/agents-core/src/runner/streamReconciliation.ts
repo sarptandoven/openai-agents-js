@@ -313,7 +313,7 @@ function getToolCaller(item: Record<string, unknown>): ToolCaller | undefined {
   return undefined;
 }
 
-function isClientOwnedShellCall(item: Record<string, unknown>): boolean {
+export function isClientOwnedShellCall(item: Record<string, unknown>): boolean {
   return !isRecord(item.environment) || item.environment.type === 'local';
 }
 

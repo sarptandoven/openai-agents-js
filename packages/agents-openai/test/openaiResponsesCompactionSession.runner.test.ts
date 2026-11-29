@@ -7,7 +7,10 @@ import {
   RunContext,
   RunState,
   UserError,
+  applyPatchTool,
+  computerTool,
   hostedMcpTool,
+  shellTool,
   tool,
   type AgentInputItem,
   type NonStreamRunOptions,
@@ -387,6 +390,153 @@ describe('Runner compaction model visibility', () => {
       ]),
     );
     expect(await session.getItems()).toEqual([compacted]);
+  });
+
+  it.each([
+    {
+      approvalTool: shellTool({
+        needsApproval: true,
+        shell: {
+          run: async () => ({
+            output: [
+              {
+                stdout: 'ok',
+                stderr: '',
+                outcome: { type: 'exit', exitCode: 0 },
+              },
+            ],
+          }),
+        },
+      }),
+      call: {
+        type: 'shell_call',
+        callId: 'call-1',
+        status: 'in_progress',
+        action: { commands: ['ls'] },
+      },
+      outputType: 'shell_call_output',
+    },
+    {
+      approvalTool: applyPatchTool({
+        needsApproval: true,
+        editor: {
+          createFile: async () => ({ status: 'completed' }),
+          updateFile: async () => ({ status: 'completed' }),
+          deleteFile: async () => ({ status: 'completed' }),
+        },
+      }),
+      call: {
+        type: 'apply_patch_call',
+        callId: 'call-1',
+        status: 'completed',
+        operation: { type: 'update_file', path: 'README.md', diff: '+b\n' },
+      },
+      outputType: 'apply_patch_call_output',
+    },
+    {
+      approvalTool: computerTool({
+        needsApproval: true,
+        computer: {
+          environment: 'mac',
+          dimensions: [1, 1],
+          screenshot: async () => 'img',
+          click: async () => {},
+          doubleClick: async () => {},
+          drag: async () => {},
+          keypress: async () => {},
+          move: async () => {},
+          scroll: async () => {},
+          type: async () => {},
+          wait: async () => {},
+        },
+      }),
+      call: {
+        type: 'computer_call',
+        callId: 'call-1',
+        status: 'completed',
+        action: { type: 'screenshot' },
+      },
+      outputType: 'computer_call_output',
+    },
+  ] as const)(
+    'retains an approval-paused $call.type until a later exchange covers its output',
+    async ({ approvalTool, call, outputType }) => {
+      const { session, runner, compact, compacted } = setup();
+      const agent = new Agent({
+        name: 'approval',
+        model: new ScriptedModel([
+          [call as AgentInputItem],
+          [assistantMessage('resolved')],
+          [assistantMessage('done')],
+        ]),
+        tools: [approvalTool],
+        modelSettings: { store: false },
+      });
+      const paused = await runner.run(agent, 'hello', { session });
+      expect(paused.interruptions).toHaveLength(1);
+      expect(compact).not.toHaveBeenCalled();
+      expect(await session.getItems()).toEqual([
+        user('hello'),
+        expect.objectContaining({ type: call.type, callId: 'call-1' }),
+      ]);
+      paused.state.approve(paused.interruptions[0]);
+      const restored = await RunState.fromString(
+        agent,
+        paused.state.toString(),
+      );
+      await runner.run(agent, restored, { session });
+      await runner.run(agent, 'again', { session });
+      expect(compact).toHaveBeenCalledTimes(1);
+      expect(compact.mock.calls[0][0].input).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ type: call.type, call_id: 'call-1' }),
+          expect.objectContaining({ type: outputType, call_id: 'call-1' }),
+        ]),
+      );
+      expect(await session.getItems()).toEqual([compacted]);
+    },
+  );
+
+  it('keeps compacting history with hosted shell calls', async () => {
+    const { session, runner, compact } = setup();
+    const environment = { type: 'container_reference', container_id: 'c' };
+    const agent = new Agent({
+      name: 'hosted',
+      model: new ScriptedModel([
+        [
+          {
+            type: 'shell_call',
+            callId: 'call-0',
+            status: 'completed',
+            action: { commands: ['pwd'] },
+            providerData: { environment },
+          },
+          {
+            type: 'shell_call_output',
+            callId: 'call-0',
+            output: [
+              {
+                stdout: '/',
+                stderr: '',
+                outcome: { type: 'exit', exitCode: 0 },
+              },
+            ],
+          },
+          {
+            type: 'shell_call',
+            callId: 'call-1',
+            status: 'in_progress',
+            action: { commands: ['ls'] },
+            providerData: { environment },
+          },
+        ],
+        [assistantMessage('done')],
+      ]),
+      tools: [shellTool({ environment: { type: 'container_auto' } })],
+      modelSettings: { store: false },
+    });
+    await runner.run(agent, 'hello', { session });
+    expect(compact).toHaveBeenCalledTimes(1);
   });
 
   it('retains a streamed hosted MCP request until the rejection is covered', async () => {
