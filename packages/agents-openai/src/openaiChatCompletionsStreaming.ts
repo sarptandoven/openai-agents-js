@@ -335,6 +335,15 @@ export async function* convertChatCompletionsStreamToResponses(
         if (tc_delta.id && !state.function_calls[toolCallIndex].callId) {
           state.function_calls[toolCallIndex].callId = tc_delta.id;
         }
+        // Gemini sends thought signatures in extra_content and rejects replays that drop them.
+        const extraContent = (tc_delta as { extra_content?: unknown })
+          .extra_content;
+        if (isRecord(extraContent) && Object.keys(extraContent).length > 0) {
+          state.function_calls[toolCallIndex].providerData = {
+            ...state.function_calls[toolCallIndex].providerData,
+            extra_content: structuredClone(extraContent),
+          };
+        }
       }
     }
   }

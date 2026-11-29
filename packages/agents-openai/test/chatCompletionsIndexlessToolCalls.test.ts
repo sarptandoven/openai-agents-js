@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { OpenAIProvider } from '../src/openaiProvider';
 
 describe('Chat Completions tool calls without an index', () => {
-  it('runs each parallel call that Gemini streams without an index', async () => {
+  it('runs parallel calls that Gemini streams without an index and replays the signature', async () => {
     // Chunk shapes from a recorded Gemini OpenAI-compatible stream: each call arrives whole, with an id and no index.
     const turns = [
       [
@@ -115,11 +115,13 @@ describe('Chat Completions tool calls without an index', () => {
       {
         role: 'assistant',
         content: null,
+        extra_content: { google: { thought_signature: 'sig' } },
         tool_calls: [
           {
             id: 'call_108766',
             type: 'function',
             function: { name: 'get_weather', arguments: '{"city":"Taipei"}' },
+            extra_content: { google: { thought_signature: 'sig' } },
           },
           {
             id: 'call_108772',
