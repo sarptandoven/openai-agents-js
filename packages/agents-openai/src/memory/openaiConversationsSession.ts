@@ -141,6 +141,26 @@ export class OpenAIConversationsSession
         ];
       }
 
+      // Keep stored screenshots paired with their computer calls when history is replayed.
+      if (
+        item.type === 'computer_call_output' &&
+        typeof item.output?.image_url === 'string'
+      ) {
+        const { id, call_id, output: _output, ...providerData } = item;
+        return [
+          {
+            type: 'computer_call_result',
+            id,
+            callId: call_id,
+            output: {
+              type: 'computer_screenshot',
+              data: item.output.image_url,
+            },
+            providerData,
+          },
+        ];
+      }
+
       const outputItems = (item as APIConversationItem & { output?: unknown })
         .output;
 
