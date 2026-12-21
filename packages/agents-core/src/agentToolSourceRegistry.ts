@@ -18,6 +18,9 @@ const agentToolSourceRegistry = new WeakMap<
   Agent<any, any>
 >();
 
+// The tool objects Agent.asTool() returned. Copies are linked through invoke only.
+const registeredAgentTools = new WeakSet<FunctionTool<any, any, any>>();
+
 type ChildState = RunState<any, any>;
 type AgentToolHandoffConfig = {
   checksHandoffs: () => boolean;
@@ -47,6 +50,7 @@ export function registerAgentToolSourceAgent(
   config: AgentToolHandoffConfig,
 ): void {
   agentToolSourceRegistry.set(tool.invoke, agent);
+  registeredAgentTools.add(tool);
   agentToolHandoffConfig.set(tool.invoke, config);
 }
 
@@ -75,6 +79,14 @@ export function getAgentToolSourceAgent(
     return undefined;
   }
   return agentToolSourceRegistry.get(tool.invoke);
+}
+
+export function isAgentToolCopy(tool: Tool<any>): boolean {
+  return (
+    tool.type === 'function' &&
+    agentToolSourceRegistry.has(tool.invoke) &&
+    !registeredAgentTools.has(tool)
+  );
 }
 
 export function getAgentToolHandoffConfig(tool: Tool<any>) {

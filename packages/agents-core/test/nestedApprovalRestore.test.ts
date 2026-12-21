@@ -7,6 +7,7 @@ import {
   RunState,
   ToolCallError,
   UserError,
+  handoff,
   tool,
   toolNamespace,
 } from '../src';
@@ -414,4 +415,60 @@ describe('nested approval restoration', () => {
       expect(approval.agent).toBe(nested);
     },
   );
+
+  it('keeps the saved identity of a handoff agent that shares a name with a namespaced agent tool', async () => {
+    const executeHandoff = vi.fn(async () => 'handoff ran');
+    const executeNested = vi.fn(async () => 'nested ran');
+    const guarded = (execute: () => Promise<string>) =>
+      tool({
+        name: 'guarded',
+        description: 'Run a guarded function',
+        parameters: z.object({}),
+        needsApproval: true,
+        execute,
+      });
+    const target = new Agent({
+      name: 'Billing',
+      handoffDescription: 'Sorts after the nested agent',
+      model: new ScriptedModel([
+        [call('guarded', 'target')],
+        [message('Target done')],
+      ]),
+      tools: [guarded(executeHandoff)],
+    });
+    const nested = new Agent({
+      name: 'Billing',
+      handoffDescription: 'A nested agent',
+      model: new ScriptedModel([[message('Nested done')]]),
+      tools: [guarded(executeNested)],
+    });
+    const outer = new Agent({
+      name: 'Outer',
+      model: new ScriptedModel([
+        [functionCall(handoff(target).toolName, {}, { callId: 'handoff' })],
+      ]),
+      handoffs: [target],
+      tools: toolNamespace({
+        name: 'agents',
+        description: 'Nested agents',
+        tools: [
+          nested.asTool({ toolName: 'nested', toolDescription: 'Nested' }),
+        ],
+      }),
+    });
+    const runner = new Runner({ tracingDisabled: true });
+    const first = await runner.run(outer, 'start');
+    expect(first.interruptions).toHaveLength(1);
+    const serialized = first.state.toString();
+    // Snapshots saved before namespaced agent tools joined the graph name the
+    // handoff agent without a suffix.
+    expect(JSON.parse(serialized).currentAgent).toEqual({ name: 'Billing' });
+    const restored = await RunState.fromString(outer, serialized);
+    restored.approve(restored.getInterruptions()[0]);
+    const resumed = await runner.run(outer, restored);
+    expect(resumed.finalOutput).toBe('Target done');
+    expect(resumed.lastAgent).toBe(target);
+    expect(executeHandoff).toHaveBeenCalledTimes(1);
+    expect(executeNested).not.toHaveBeenCalled();
+  });
 });
