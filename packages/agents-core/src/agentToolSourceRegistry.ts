@@ -11,11 +11,15 @@ import type { ToolRunFunction } from './runner/types';
 
 // Internal registry that links Agent.asTool() function tools back to their source
 // Agent instances so RunState reconstruction can traverse nested agent-tools
-// without storing hidden metadata on the tool object itself.
+// without storing hidden metadata on the tool object itself. Keyed by the
+// invocation closure so toolNamespace() copies stay linked to the same agent.
 const agentToolSourceRegistry = new WeakMap<
-  FunctionTool<any, any, any>,
+  FunctionTool<any, any, any>['invoke'],
   Agent<any, any>
 >();
+
+// The tool objects Agent.asTool() returned. Copies are linked through invoke only.
+const registeredAgentTools = new WeakSet<FunctionTool<any, any, any>>();
 
 type ChildState = RunState<any, any>;
 type AgentToolHandoffConfig = {
@@ -45,7 +49,8 @@ export function registerAgentToolSourceAgent(
   agent: Agent<any, any>,
   config: AgentToolHandoffConfig,
 ): void {
-  agentToolSourceRegistry.set(tool, agent);
+  agentToolSourceRegistry.set(tool.invoke, agent);
+  registeredAgentTools.add(tool);
   agentToolHandoffConfig.set(tool.invoke, config);
 }
 
@@ -73,7 +78,15 @@ export function getAgentToolSourceAgent(
   if (tool.type !== 'function') {
     return undefined;
   }
-  return agentToolSourceRegistry.get(tool);
+  return agentToolSourceRegistry.get(tool.invoke);
+}
+
+export function isAgentToolCopy(tool: Tool<any>): boolean {
+  return (
+    tool.type === 'function' &&
+    agentToolSourceRegistry.has(tool.invoke) &&
+    !registeredAgentTools.has(tool)
+  );
 }
 
 export function getAgentToolHandoffConfig(tool: Tool<any>) {

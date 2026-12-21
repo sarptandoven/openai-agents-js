@@ -1,5 +1,8 @@
 import { Agent } from './agent';
-import { getAgentToolSourceAgent } from './agentToolSourceRegistry';
+import {
+  getAgentToolSourceAgent,
+  isAgentToolCopy,
+} from './agentToolSourceRegistry';
 import type { Tool } from './tool';
 
 export type AgentIdentityMap = {
@@ -10,6 +13,8 @@ export type AgentIdentityMap = {
 type TraversedAgent = {
   agent: Agent<any, any>;
   index: number;
+  // Reached only through a copied agent tool, which older snapshots never traversed.
+  late: boolean;
 };
 
 export function buildAgentIdentityMap(
@@ -37,6 +42,8 @@ export function buildAgentIdentityMap(
         : [...group].sort((left, right) => {
             if (left.agent === initialAgent) return -1;
             if (right.agent === initialAgent) return 1;
+            // Keep the identities older snapshots recorded for this name.
+            if (left.late !== right.late) return left.late ? 1 : -1;
 
             const leftSignature = getAgentIdentitySignature(left.agent);
             const rightSignature = getAgentIdentitySignature(right.agent);
@@ -70,13 +77,20 @@ export function buildAgentIdentityMap(
 function collectAgentGraph(initialAgent: Agent<any, any>): TraversedAgent[] {
   const agents: TraversedAgent[] = [];
   const visitedAgents = new Set<Agent<any, any>>();
-  const queue: Agent<any, any>[] = [initialAgent];
+  let queue: Agent<any, any>[] = [initialAgent];
+  let copied: Agent<any, any>[] = [];
+  let late = false;
 
-  while (queue.length > 0) {
+  while (queue.length > 0 || copied.length > 0) {
+    if (queue.length === 0) {
+      queue = copied;
+      copied = [];
+      late = true;
+    }
     const currentAgent = queue.shift()!;
     if (visitedAgents.has(currentAgent)) continue;
     visitedAgents.add(currentAgent);
-    agents.push({ agent: currentAgent, index: agents.length });
+    agents.push({ agent: currentAgent, index: agents.length, late });
 
     for (const handoff of currentAgent.handoffs) {
       if (handoff instanceof Agent) queue.push(handoff);
@@ -85,7 +99,11 @@ function collectAgentGraph(initialAgent: Agent<any, any>): TraversedAgent[] {
 
     for (const tool of currentAgent.tools) {
       const sourceAgent = getAgentToolSourceAgent(tool);
-      if (sourceAgent) queue.push(sourceAgent);
+      if (!sourceAgent) continue;
+      // toolNamespace() copies are followed last so they never displace an
+      // agent that older snapshots already named.
+      if (late || !isAgentToolCopy(tool)) queue.push(sourceAgent);
+      else copied.push(sourceAgent);
     }
   }
   return agents;
