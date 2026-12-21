@@ -356,4 +356,62 @@ describe('nested approval restoration', () => {
       expect(otherResult.interruptions).toHaveLength(1);
     },
   );
+
+  it.each(['before', 'after'] as const)(
+    'resumes a namespaced agent tool approved %s the round trip',
+    async (order) => {
+      const execute = vi.fn(async () => 'executed');
+      const nested = new Agent({
+        name: 'Nested',
+        model: new ScriptedModel([
+          [call('checkpoint', 'inner')],
+          [message('Nested done')],
+        ]),
+        tools: [
+          tool({
+            name: 'checkpoint',
+            description: 'Pause the nested run',
+            parameters: z.object({}),
+            needsApproval: true,
+            execute,
+          }),
+        ],
+      });
+      const outer = new Agent({
+        name: 'Outer',
+        model: new ScriptedModel([
+          [
+            functionCall(
+              'nested',
+              { input: 'start' },
+              { callId: 'outer', namespace: 'agents' },
+            ),
+          ],
+          [message('Outer done')],
+        ]),
+        tools: toolNamespace({
+          name: 'agents',
+          description: 'Nested agents',
+          tools: [
+            nested.asTool({ toolName: 'nested', toolDescription: 'Nested' }),
+          ],
+        }),
+      });
+      const runner = new Runner({ tracingDisabled: true });
+      const first = await runner.run(outer, 'start');
+      expect(first.interruptions).toHaveLength(1);
+      if (order === 'before') first.state.approve(first.interruptions[0]);
+      const restored = await RunState.fromString<undefined, typeof outer>(
+        outer,
+        first.state.toString(),
+      );
+      const [approval] = restored.getInterruptions();
+      if (order === 'after') restored.approve(approval);
+      const resumed = await runner.run(outer, restored);
+      expect(resumed.interruptions).toHaveLength(0);
+      expect(resumed.finalOutput).toBe('Outer done');
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(approval.agent).toBe(nested);
+    },
+  );
 });
